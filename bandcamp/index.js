@@ -492,8 +492,10 @@ export async function menuAction({ id, track }) {
     if (receipt.protocol !== 'https:' || receipt.username || receipt.password || receipt.port ||
         !(receipt.origin === MAIN || /^[a-z0-9-]+\.bandcamp\.com$/.test(receipt.hostname)) ||
         receipt.pathname !== '/download') throw failure('无法识别购买下载入口。');
-    const response = await request(receipt.href, { redirect: 'error',
-      headers: receipt.origin === MAIN ? { Cookie: session.cookie } : {} });
+    receipt.searchParams.set('_', String(Date.now()));
+    const headers = { 'Cache-Control': 'no-cache' };
+    if (receipt.origin === MAIN) headers.Cookie = session.cookie;
+    const response = await request(receipt.href, { redirect: 'error', headers });
     if (!response.ok) throw failure('读取购买下载页失败（HTTP ' + response.status + '）。');
     const page = pageData(await response.text(), 'data-blob', 'pagedata');
     const item = page.digital_items?.find(d => numericId(d.item_id) === r.purchaseItem);
@@ -519,7 +521,9 @@ export async function menuAction({ id, track }) {
         for (let i = 0; i < paths.length; i += 32) host.cache.invalidate(paths.slice(i, i + 32));
       }
       host.ui.toast(code === 0 ? 'FLAC 已就绪，下次播放优先使用。' :
-        code === 2 ? '下载包中没有可确认匹配的 FLAC 曲目。' : 'FLAC 下载失败，请检查网络和磁盘空间后重试。');
+        code === 2 ? '下载包中没有可确认匹配的 FLAC 曲目。' :
+        code === 3 ? 'Bandcamp 尚未提供可用下载文件，请重试或到官方购买页确认下载状态。' :
+        code === 4 ? 'Bandcamp 提示下载链接已过期。请在 Bandcamp 官网收藏页打开该作品的 Download，按页面提示重新验证。' : 'FLAC 下载失败，请检查网络和磁盘空间后重试。');
     }).catch(() => {}).finally(() => flacJobs.delete(key));
     return { toast: '正在下载已购 FLAC。专辑会按整包下载。' };
   } catch (err) { flacJobs.delete(key); throw err; }

@@ -7,10 +7,11 @@ import shutil
 import struct
 import sys
 import tempfile
+import time
 import unicodedata
 import zipfile
 from urllib.parse import urlsplit, urlunsplit
-from urllib.request import build_opener, HTTPRedirectHandler, ProxyHandler
+from urllib.request import build_opener, HTTPRedirectHandler, ProxyHandler, Request
 
 MAX_BYTES = 4 * 1024**3
 
@@ -30,16 +31,63 @@ class SiteRedirects(HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, trusted(newurl))
 
 
+class DownloadNotReady(Exception):
+    pass
+
+
+class DownloadExpired(Exception):
+    pass
+
+
+def parse_status(raw):
+    text = raw.decode().strip()
+    if text.startswith("{"):
+        return json.loads(text)
+    # The service also wraps its JSON in a Downloads.statResult callback.
+    match = re.search(r"Downloads\.statResult\(\s*(\{.*\})\s*\)", text, re.DOTALL)
+    if not match:
+        raise ValueError("status")
+    return json.loads(match[1])
+
+
+def ready_url(opener, url):
+    seen = {url}
+    for attempt in range(6):
+        parts = urlsplit(trusted(url))
+        if not parts.path.startswith("/download/"):
+            return url
+        query = parts.query + "&.vrs=1&.rand=" + str(time.time_ns())
+        stat = urlunsplit(parts._replace(path="/statdownload/" + parts.path[len("/download/"):], query=query))
+        req = Request(stat, headers={"Accept": "application/json", "Origin": "https://bandcamp.com"})
+        with opener.open(req, timeout=30) as response:
+            try:
+                raw = response.read(65536)
+                status = parse_status(raw)
+            except ValueError:
+                raise DownloadNotReady()
+        if status.get("result") == "ok":
+            return trusted(status.get("download_url") or url)
+        if status.get("errortype") == "ExpirationError":
+            raise DownloadExpired()
+        if status.get("errortype") == "ExpiredFreeDownloadError":
+            if not status.get("retry_url"):
+                raise DownloadExpired()
+            retry = trusted(status["retry_url"])
+            if retry in seen or not urlsplit(retry).path.startswith("/download/"):
+                raise DownloadExpired()
+            seen.add(retry)
+            url = retry
+        elif status.get("result") == "err":
+            raise DownloadNotReady()
+        if attempt < 5:
+            time.sleep(2)
+    raise DownloadNotReady()
+
+
 def download(opener, url, dest):
-    parts = urlsplit(trusted(url))
-    if parts.path.startswith("/download/"):
-        stat = urlunsplit(parts._replace(path="/statdownload/" + parts.path[len("/download/"):]))
-        with opener.open(stat, timeout=20) as response:
-            status = response.read(65536).decode()
-        match = re.search(r'"download_url"\s*:\s*("(?:[^"\\]|\\.)*")', status)
-        if match:
-            url = trusted(json.loads(match[1]))
-    with opener.open(url, timeout=60) as response:
+    with opener.open(ready_url(opener, url), timeout=60) as response:
+        if response.headers.get_content_type() in ("text/html", "text/plain", "application/json"):
+            raise DownloadNotReady()
         total = 0
         while True:
             chunk = response.read(1024 * 1024)
@@ -152,5 +200,9 @@ def main(data):
 if __name__ == "__main__":
     try:
         sys.exit(0 if main(json.load(sys.stdin)) else 2)
+    except DownloadExpired:
+        sys.exit(4)
+    except DownloadNotReady:
+        sys.exit(3)
     except Exception:
         sys.exit(1)

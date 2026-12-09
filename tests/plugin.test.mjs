@@ -269,7 +269,7 @@ test('下载菜单使用匹配购买记录的 FLAC 地址，后台程序不接�
   const receipt = main + 'download?token=fixture';
   const file = 'https://example.bcbits.com/download/fixture/flac';
   globalThis.fetch = async (url, options) => {
-    if (url === receipt) {
+    if (url.startsWith(receipt + '&_=')) {
       assert.equal(options.headers.Cookie,'identity=mock-session');
       return new Response('<div id="pagedata" data-blob="' + render({digital_items:[
         {item_id:42,downloads:{flac:{url:file}}}
