@@ -251,7 +251,7 @@ test('已购本地 FLAC 优先于在线播放，退出后无法复用上个账�
   const { api, seen } = await setup();
   await api.signIn();
   await api.library({kind:'tracks'});
-  assert.equal(api.trackMenu({track:{id:'t2'}})[0].id, 'download-flac');
+  assert.deepEqual(api.trackMenu({track:{id:'t2'}}), []);
   const before = seen.length;
   host.files.url = key => key === 'flac/7/t2.flac' ? 'file:///local/t2.flac' : null;
   assert.deepEqual(await api.stream({id:'t2',quality:'standard'}), {
@@ -263,36 +263,12 @@ test('已购本地 FLAC 优先于在线播放，退出后无法复用上个账�
   await assert.rejects(api.stream({id:'t2'}),{code:'signIn'});
 });
 
-test('下载菜单使用匹配购买记录的 FLAC 地址，后台程序不接收账号 Cookie', async () => {
-  const { api } = await setup();
-  const base = globalThis.fetch;
-  const receipt = main + 'download?token=fixture';
-  const file = 'https://example.bcbits.com/download/fixture/flac';
-  globalThis.fetch = async (url, options) => {
-    if (url.startsWith(receipt + '&_=')) {
-      assert.equal(options.headers.Cookie,'identity=mock-session');
-      return new Response('<div id="pagedata" data-blob="' + render({digital_items:[
-        {item_id:42,downloads:{flac:{url:file}}}
-      ]}) + '">');
-    }
-    const response = await base(url,options);
-    if (!url.includes('collection_items')) return response;
-    const data = await response.json();
-    data.items[0].sale_item_type = 'p';
-    data.items[0].sale_item_id = 70;
-    data.redownload_urls = {p70:receipt};
-    return Response.json(data);
-  };
+test('暂停下载后旧菜单动作也不会发起网络请求或运行程序', async () => {
+  const { api, seen } = await setup();
   await api.signIn();
   await api.library({kind:'tracks'});
-  host.spawn = async (name,args) => {
-    assert.equal(name,'python3');
-    assert.ok(args.includes('-I'));
-    return {write:payload => {
-      assert.equal(JSON.parse(payload).url,file);
-      assert.ok(!payload.includes('mock-session'));
-    },closeStdin(){},wait:async()=>2};
-  };
-  host.ui = {toast(){}};
-  assert.match((await api.menuAction({id:'download-flac',track:{id:'t2'}})).toast,/正在下载/);
+  const before = seen.length;
+  host.spawn = () => assert.fail('unexpected subprocess');
+  assert.deepEqual(await api.menuAction({id:'download-flac',track:{id:'t2'}}), {});
+  assert.equal(seen.length, before);
 });

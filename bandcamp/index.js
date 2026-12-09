@@ -6,6 +6,7 @@ let generation = 0;
 let active = null;
 let restoring = null;
 let publicIndex;
+const flacDownloadsEnabled = false;
 const flacJobs = new Map();
 const retryAfter = new Map();
 
@@ -183,7 +184,7 @@ async function loadPage(session, cursor) {
     throw failure('无法识别 Bandcamp 收藏响应。');
   const releases = json.items.map(item => {
     const release = collectionRelease(item, json.tracklists);
-    if (release && numericId(item.sale_item_id)) {
+    if (flacDownloadsEnabled && release && numericId(item.sale_item_id)) {
       release.receipt = json.redownload_urls?.[item.sale_item_type + item.sale_item_id];
       release.purchaseItem = numericId(item.item_id);
     }
@@ -474,12 +475,12 @@ function cachedFlac(session, id) {
 }
 
 export function trackMenu({ track }) {
-  if (!active?.locations[track.id] || cachedFlac(active, track.id)) return [];
+  if (!flacDownloadsEnabled || !active?.locations[track.id] || cachedFlac(active, track.id)) return [];
   return [{ id: 'download-flac', title: '下载已购 FLAC' }];
 }
 
 export async function menuAction({ id, track }) {
-  if (id !== 'download-flac') return {};
+  if (!flacDownloadsEnabled || id !== 'download-flac') return {};
   const { session, r } = await locate(track.id);
   if (!session || !r.receipt) throw failure('这项购买没有可用的下载入口。');
   if (cachedFlac(session, track.id)) return { toast: '本机已有这首 FLAC。' };

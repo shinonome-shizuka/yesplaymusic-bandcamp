@@ -3,7 +3,7 @@
   "name": "Bandcamp",
   "description": "浏览 Bandcamp 首页编辑推荐，搜索歌曲和专辑，登录后播放已购收藏。",
   "repository": "https://github.com/shinonome-shizuka/yesplaymusic-bandcamp",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "icon": "icon.png",
   "minAppVersion": "3.1.0",
   "main": "index.js",
@@ -19,8 +19,7 @@
       "*.bcbits.com"
     ],
     "process": [
-      "curl",
-      "python3"
+      "curl"
     ]
   },
   "settings": [
