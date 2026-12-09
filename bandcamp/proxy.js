@@ -11,7 +11,7 @@ export async function proxyRequest(url, options, address, depth = 0) {
   if (!match || Number(match[2]) < 1 || Number(match[2]) > 65535)
     throw failure('请填写本机 HTTP 代理地址，例如 http://127.0.0.1:7890。', 'setup');
   const origin = new URL(url).origin;
-  if (!(origin === MAIN || releaseURL(url) || origin === 'https://daily.bandcamp.com') ||
+  if (!(origin === MAIN || (/^https:\/\/[a-z0-9-]+\.bandcamp\.com$/.test(origin) && new URL(url).pathname === '/download') || releaseURL(url) || origin === 'https://daily.bandcamp.com') ||
       (options.headers?.Cookie && origin !== MAIN)) throw failure('不支持此请求地址。');
   let config = configLine('url', url);
   for (const [key,value] of Object.entries(options.headers || {}))

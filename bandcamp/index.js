@@ -6,6 +6,7 @@ let generation = 0;
 let active = null;
 let restoring = null;
 let publicIndex;
+const flacJobs = new Map();
 const retryAfter = new Map();
 
 function unchanged(version) {
@@ -180,7 +181,14 @@ async function loadPage(session, cursor) {
   unchanged(session.version);
   if (!Array.isArray(json?.items) || json.error)
     throw failure('无法识别 Bandcamp 收藏响应。');
-  const releases = json.items.map(item => collectionRelease(item, json.tracklists)).filter(Boolean);
+  const releases = json.items.map(item => {
+    const release = collectionRelease(item, json.tracklists);
+    if (release && numericId(item.sale_item_id)) {
+      release.receipt = json.redownload_urls?.[item.sale_item_type + item.sale_item_id];
+      release.purchaseItem = numericId(item.item_id);
+    }
+    return release;
+  }).filter(Boolean);
   const next = json.last_token || json.items.at(-1)?.token;
   return { releases, next: json.items.length && json.more_available !== false && next !== cursor ? next : null };
 }
@@ -461,8 +469,67 @@ async function bestStream(formats, quality, session) {
   return null;
 }
 
+function cachedFlac(session, id) {
+  return session && /^t[1-9]\d*$/.test(id) && host.files.url?.('flac/' + session.user.id + '/' + id + '.flac');
+}
+
+export function trackMenu({ track }) {
+  if (!active?.locations[track.id] || cachedFlac(active, track.id)) return [];
+  return [{ id: 'download-flac', title: '下载已购 FLAC' }];
+}
+
+export async function menuAction({ id, track }) {
+  if (id !== 'download-flac') return {};
+  const { session, r } = await locate(track.id);
+  if (!session || !r.receipt) throw failure('这项购买没有可用的下载入口。');
+  if (cachedFlac(session, track.id)) return { toast: '本机已有这首 FLAC。' };
+  const key = session.user.id + '/' + r.album.id;
+  if (flacJobs.has(key)) return { toast: '这张作品正在下载。' };
+  const job = {};
+  flacJobs.set(key, job);
+  try {
+    const receipt = new URL(r.receipt, MAIN);
+    if (receipt.protocol !== 'https:' || receipt.username || receipt.password || receipt.port ||
+        !(receipt.origin === MAIN || /^[a-z0-9-]+\.bandcamp\.com$/.test(receipt.hostname)) ||
+        receipt.pathname !== '/download') throw failure('无法识别购买下载入口。');
+    const response = await request(receipt.href, { redirect: 'error',
+      headers: receipt.origin === MAIN ? { Cookie: session.cookie } : {} });
+    if (!response.ok) throw failure('读取购买下载页失败（HTTP ' + response.status + '）。');
+    const page = pageData(await response.text(), 'data-blob', 'pagedata');
+    const item = page.digital_items?.find(d => numericId(d.item_id) === r.purchaseItem);
+    const url = item?.downloads?.flac?.url;
+    if (!url) throw failure('该作品当前没有可下载的 FLAC。');
+    const full = await details(r, session);
+    unchanged(session.version);
+    if (!full.tracks.some(t => t.id === track.id)) throw failure('无法匹配购买曲目。');
+    let proc;
+    try { proc = await host.spawn('python3', ['-I', host.dir + '/download_flac.py']); }
+    catch { throw failure('下载 FLAC 需要安装 Python 3.8 或更新版本，并在插件菜单允许运行本地程序。', 'setup'); }
+    try {
+      await proc.write(JSON.stringify({ url: new URL(url, receipt.href).href, owner: session.user.id,
+        dataDir: host.dataDir, selected: track.id, single: r.album.kind === 'single' ? 't' + r.album.id.slice(1) : null,
+        tracks: full.tracks.map(t => ({ id: t.id, name: t.name })),
+        proxy: host.setting('useProxy') === 'true' ? host.setting('proxyAddress') || 'http://127.0.0.1:7890' : null }));
+      await proc.closeStdin();
+    } catch (err) { proc.kill(); throw err; }
+    proc.wait().then(code => {
+      if (active !== session) return;
+      if (code === 0) {
+        const paths = full.tracks.filter(t => cachedFlac(session, t.id)).map(t => 'stream/' + t.id);
+        for (let i = 0; i < paths.length; i += 32) host.cache.invalidate(paths.slice(i, i + 32));
+      }
+      host.ui.toast(code === 0 ? 'FLAC 已就绪，下次播放优先使用。' :
+        code === 2 ? '下载包中没有可确认匹配的 FLAC 曲目。' : 'FLAC 下载失败，请检查网络和磁盘空间后重试。');
+    }).catch(() => {}).finally(() => flacJobs.delete(key));
+    return { toast: '正在下载已购 FLAC。专辑会按整包下载。' };
+  } catch (err) { flacJobs.delete(key); throw err; }
+}
+
 export async function stream({ id, quality = 'standard' }) {
   const version = generation;
+  const local = cachedFlac(await sessionForRead(), id);
+  unchanged(version);
+  if (local) return { url: local, type: 'flac', quality: 'lossless' };
   let located = await locate(id);
   let hadFile = false;
   for (let attempt = 0; attempt < 2; attempt++) {

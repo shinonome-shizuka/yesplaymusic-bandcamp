@@ -246,3 +246,53 @@ test('艺人详情可以从目录打开专辑，重载后仍可定位作品', as
   assert.equal(view.artist.name,'Artist');
   assert.equal((await (await reload()).album({id:view.albums[0].id})).tracks[0].id,'t1');
 });
+
+test('已购本地 FLAC 优先于在线播放，退出后无法复用上个账号的文件', async () => {
+  const { api, seen } = await setup();
+  await api.signIn();
+  await api.library({kind:'tracks'});
+  assert.equal(api.trackMenu({track:{id:'t2'}})[0].id, 'download-flac');
+  const before = seen.length;
+  host.files.url = key => key === 'flac/7/t2.flac' ? 'file:///local/t2.flac' : null;
+  assert.deepEqual(await api.stream({id:'t2',quality:'standard'}), {
+    url:'file:///local/t2.flac',type:'flac',quality:'lossless'
+  });
+  assert.equal(before,seen.length);
+  assert.deepEqual(api.trackMenu({track:{id:'t2'}}),[]);
+  await api.signOut();
+  await assert.rejects(api.stream({id:'t2'}),{code:'signIn'});
+});
+
+test('下载菜单使用匹配购买记录的 FLAC 地址，后台程序不接收账号 Cookie', async () => {
+  const { api } = await setup();
+  const base = globalThis.fetch;
+  const receipt = main + 'download?token=fixture';
+  const file = 'https://example.bcbits.com/download/fixture/flac';
+  globalThis.fetch = async (url, options) => {
+    if (url === receipt) {
+      assert.equal(options.headers.Cookie,'identity=mock-session');
+      return new Response('<div id="pagedata" data-blob="' + render({digital_items:[
+        {item_id:42,downloads:{flac:{url:file}}}
+      ]}) + '">');
+    }
+    const response = await base(url,options);
+    if (!url.includes('collection_items')) return response;
+    const data = await response.json();
+    data.items[0].sale_item_type = 'p';
+    data.items[0].sale_item_id = 70;
+    data.redownload_urls = {p70:receipt};
+    return Response.json(data);
+  };
+  await api.signIn();
+  await api.library({kind:'tracks'});
+  host.spawn = async (name,args) => {
+    assert.equal(name,'python3');
+    assert.ok(args.includes('-I'));
+    return {write:payload => {
+      assert.equal(JSON.parse(payload).url,file);
+      assert.ok(!payload.includes('mock-session'));
+    },closeStdin(){},wait:async()=>2};
+  };
+  host.ui = {toast(){}};
+  assert.match((await api.menuAction({id:'download-flac',track:{id:'t2'}})).toast,/正在下载/);
+});
