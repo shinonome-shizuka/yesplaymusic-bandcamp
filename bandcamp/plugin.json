@@ -1,0 +1,45 @@
+{
+  "id": "yesplaymusic-bandcamp.source",
+  "name": "Bandcamp",
+  "description": "浏览 Bandcamp 首页编辑推荐，搜索歌曲和专辑，登录后播放已购收藏。",
+  "repository": "https://github.com/shinonome-shizuka/yesplaymusic-bandcamp",
+  "version": "0.2.2",
+  "icon": "icon.png",
+  "minAppVersion": "3.1.0",
+  "main": "index.js",
+  "playback": "stream",
+  "searchKinds": [
+    "tracks",
+    "albums"
+  ],
+  "permissions": {
+    "network": [
+      "bandcamp.com",
+      "*.bandcamp.com",
+      "*.bcbits.com"
+    ],
+    "process": [
+      "curl"
+    ]
+  },
+  "settings": [
+    {
+      "key": "remember",
+      "type": "boolean",
+      "label": "在此设备记住登录",
+      "help": "勾选后先点「保存」，再点「登录」。会话 Cookie 会保存在插件本地 storage.json 中。退出账号会清除它。"
+    },
+    {
+      "key": "useProxy",
+      "type": "boolean",
+      "label": "为 Bandcamp 接口指定代理",
+      "help": "关闭时跟随播放器网络设置。开启后需在插件菜单允许运行本地程序 curl。网页登录、封面和音频传输使用播放器网络。"
+    },
+    {
+      "key": "proxyAddress",
+      "type": "text",
+      "label": "本机 HTTP 代理地址",
+      "help": "留空使用 http://127.0.0.1:7890。可先测试连接，再保存。"
+    }
+  ]
+}
